@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Maze Labyrinth — Forest Edition</title>
+<style>
+:root{--bg:#0f1724;--accent:#06b6d4;--muted:#94a3b8}
+html,body{height:100%;margin:0;background:var(--bg);color:#e6eef6;font-family:Inter,system-ui,Segoe UI,Roboto,Arial}
+.wrap{display:flex;gap:16px;align-items:flex-start;padding:18px;flex-wrap:wrap}
+.ui{width:320px;background:linear-gradient(180deg,rgba(255,255,255,0.02),transparent);border-radius:12px;padding:14px}
+h1{margin:0 0 8px;font-size:18px}
+p{margin:6px 0;color:var(--muted);font-size:13px}
+button{appearance:none;border:0;padding:10px 12px;border-radius:8px;background:var(--accent);color:#042023;font-weight:600;cursor:pointer}
+.small{font-size:13px}
+canvas{background:#071126;border-radius:10px;box-shadow:0 8px 30px rgba(2,6,23,0.6);display:block;touch-action:none}
+.controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.badge{background:#0b1220;padding:6px 8px;border-radius:8px;font-weight:600;font-size:13px;color:var(--muted)}
+.sound-toggle{background:#0b1220;color:var(--muted)}
+.dpad{display:none;grid-template-columns:repeat(3,60px);gap:6px;justify-content:center;position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:10}
+.dpad button{width:60px;height:60px;font-size:24px;border-radius:8px;background:var(--accent);color:#042023}
+@media(max-width:900px){.dpad{display:grid}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div><canvas id="c"></canvas></div>
+<div class="ui">
+<h1>Maze Labyrinth — Forest Edition</h1>
+<p>Use arrow keys (or WASD) to move the character 🧍. Start is <strong>green</strong>. Exit is <strong>red</strong>. Press <strong>Restart</strong> to generate a new maze.</p>
+<div class="controls">
+<button id="restart">Restart</button>
+<button id="soundToggle" class="sound-toggle">🔈 Sound On</button>
+<div class="badge" id="status">Generating...</div>
+</div>
+<div class="small">Touch or keyboard controls supported. Press Restart for a new maze.</div>
+</div>
+<div class="dpad">
+<div></div><button data-dir="up">⬆️</button><div></div>
+<button data-dir="left">⬅️</button><div></div><button data-dir="right">➡️</button>
+<div></div><button data-dir="down">⬇️</button><div></div>
+</div>
+<script>
+(() => {
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const restartBtn = document.getElementById('restart');
+const soundToggle = document.getElementById('soundToggle');
+const status = document.getElementById('status');
+const dpadButtons = document.querySelectorAll('.dpad button');
+
+const cellSize = 36; const wallThickness = 4; const padding = 10;
+let cols, rows, grid = [], stack = [];
+let particles = [];
+
+let soundsEnabled = localStorage.getItem('mazeSound') !== 'off';
+updateSoundButton();
+
+function playBeep(freq=440,duration=100,type='sine'){if(!soundsEnabled)return;const ctxA=new (window.AudioContext||window.webkitAudioContext)();const osc=ctxA.createOscillator();const gain=ctxA.createGain();osc.type=type;osc.frequency.value=freq;osc.connect(gain);gain.connect(ctxA.destination);osc.start();gain.gain.setValueAtTime(0.05,ctxA.currentTime);osc.stop(ctxA.currentTime+duration/1000);}
+function playMoveSound(){playBeep(520,80,'square');}
+function playWinSound(){playBeep(880,300,'triangle');}
+
+let player={r:cellSize*0.28,cx:0,cy:0,col:0,row:0,targetCol:0,targetRow:0};
+let startCell={col:0,row:0},exitCell={col:0,row:0};
+
+function Cell(col,row){this.col=col;this.row=row;this.walls=[true,true,true,true];this.visited=false;}
+Cell.prototype.index=function(c,r){return r*cols+c}
+
+function generateMaze(){grid=[];stack=[];for(let r=0;r<rows;r++)for(let c=0;c<cols;c++)grid.push(new Cell(c,r));
+const start=grid[0];start.visited=true;stack.push(start);
+while(stack.length){const current=stack[stack.length-1];const unvisited=[];const{col,row}=current;const idx=(c,r)=>r*cols+c;
+if(row>0&&!grid[idx(col,row-1)].visited)unvisited.push(grid[idx(col,row-1)]);
+if(col<cols-1&&!grid[idx(col+1,row)].visited)unvisited.push(grid[idx(col+1,row)]);
+if(row<rows-1&&!grid[idx(col,row+1)].visited)unvisited.push(grid[idx(col,row+1)]);
+if(col>0&&!grid[idx(col-1,row)].visited)unvisited.push(grid[idx(col-1,row)]);
+if(unvisited.length){const next=unvisited[Math.floor(Math.random()*unvisited.length)];const dx=next.col-current.col;const dy=next.row-current.row;
+if(dx===1){current.walls[1]=false;next.walls[3]=false;}else if(dx===-1){current.walls[3]=false;next.walls[1]=false;}else if(dy===1){current.walls[2]=false;next.walls[0]=false;}else if(dy===-1){current.walls[0]=false;next.walls[2]=false;}
+next.visited=true;stack.push(next);}else stack.pop();}
+startCell={col:0,row:0};const ex=cols-1-Math.floor(Math.random()*Math.min(3,cols));const ey=rows-1-Math.floor(Math.random()*Math.min(3,rows));exitCell={col:ex,row:ey};
+player.col=startCell.col;player.row=startCell.row;player.targetCol=player.col;player.targetRow=player.row;
+player.cx=cellToX(player.col);player.cy=cellToY(player.row);
+status.textContent=`Maze ${cols}×${rows}`;}
+
+function cellToX(c){return padding+c*cellSize+cellSize/2}
+function cellToY(r){return padding+r*cellSize+cellSize/2}
+
+function resizeCanvas(){
+const maxCanvasHeight=window.innerHeight-220; // leave room for D-pad and UI
+const maxCanvasWidth=window.innerWidth-20;
+canvas.height=Math.min(900,maxCanvasHeight);
+canvas.width=Math.min(900,maxCanvasWidth);
+cols=Math.floor((canvas.width-padding*2)/cellSize);
+rows=Math.floor((canvas.height-padding*2)/cellSize);
+if(cols<4)cols=4;if(rows<4)rows=4;
+generateMaze();}
+
+function createParticles(x,y){for(let i=0;i<30;i++){particles.push({x,y,dx:(Math.random()-0.5)*3,dy:(Math.random()-1.5)*3,r:2+Math.random()*2,alpha:1})}}
+function updateParticles(){particles.forEach(p=>{p.x+=p.dx;p.y+=p.dy;p.alpha-=0.02});particles=particles.filter(p=>p.alpha>0);}
+
+function draw(){ctx.clearRect(0,0,canvas.width,canvas.height);
+// background gradient forest
+const grd=ctx.createLinearGradient(0,0,0,canvas.height);grd.addColorStop(0,'#0b1a2a');grd.addColorStop(1,'#0a2a1e');ctx.fillStyle=grd;ctx.fillRect(0,0,canvas.width,canvas.height);
+// mist overlay
+ctx.fillStyle='rgba(200,255,200,0.02)';ctx.fillRect(0,0,canvas.width,canvas.height);
+
+// walls as leafy rectangles
+for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){const cell=grid[r*cols+c];const x=padding+c*cellSize;const y=padding+r*cellSize;
+ctx.fillStyle='hsl('+ (100+Math.random()*30) +',50%,35%)';if(cell.walls[0])ctx.fillRect(x,y,cellSize,wallThickness);
+if(cell.walls[1])ctx.fillRect(x+cellSize-wallThickness,y,wallThickness,cellSize);
+if(cell.walls[2])ctx.fillRect(x,y+cellSize-wallThickness,cellSize,wallThickness);
+if(cell.walls[3])ctx.fillRect(x,y,wallThickness,cellSize);}
+
+// start and exit
+const sx=cellToX(startCell.col),sy=cellToY(startCell.row);
+ctx.beginPath();ctx.fillStyle='#16a34a';ctx.arc(sx,sy,player.r*0.6,0,Math.PI*2);ctx.fill();
+const ex=cellToX(exitCell.col),ey=cellToY(exitCell.row);const s=player.r*1.2;
+ctx.save();ctx.translate(ex,ey);ctx.rotate(0.15);ctx.fillStyle='#dc2626';ctx.fillRect(-s/1.4,-s/1.4,s,s);ctx.restore();
+
+// player
+const tx=cellToX(player.targetCol),ty=cellToY(player.targetRow);
+player.cx+=(tx-player.cx)*0.25;player.cy+=(ty-player.cy)*0.25;
+const bounce=Math.sin(Date.now()/150)*2;
+ctx.font=`${player.r*2.2}px Segoe UI Emoji`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('🧍',player.cx,player.cy+bounce);
+
+// win animation
+if(player.col===exitCell.col&&player.row===exitCell.row){createParticles(player.cx,player.cy);}
+updateParticles();
+particles.forEach(p=>{ctx.beginPath();ctx.fillStyle=`rgba(180,200,50,${p.alpha})`;ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fill();});
+
+// centered "You Escaped!"
+if(player.col===exitCell.col&&player.row===exitCell.row){ctx.save();ctx.font='36px Inter, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.shadowColor='gold';ctx.shadowBlur=20;ctx.fillStyle='gold';ctx.fillText('You Escaped!',canvas.width/2,canvas.height/2);ctx.restore();playWinSound();}
+
+requestAnimationFrame(draw);}
+
+function canMoveTo(col,row,dir){const cell=grid[row*cols+col];if(dir==='up')return!cell.walls[0];if(dir==='right')return!cell.walls[1];if(dir==='down')return!cell.walls[2];if(dir==='left')return!cell.walls[3];return false;}
+function attemptMove(dir){if(player.targetCol!==player.col||player.targetRow!==player.row)return;let nc=player.col,nr=player.row;
+if(dir==='up'&&canMoveTo(player.col,player.row,'up'))nr--;
+if(dir==='right'&&canMoveTo(player.col,player.row,'right'))nc++;
+if(dir==='down'&&canMoveTo(player.col,player.row,'down'))nr++;
+if(dir==='left'&&canMoveTo(player.col,player.row,'left'))nc--;
+if(nc!==player.col||nr!==player.row){player.targetCol=nc;player.targetRow=nr;setTimeout(()=>{player.col=player.targetCol;player.row=player.targetRow;},160);playMoveSound();}}
+
+window.addEventListener('keydown',e=>{const k=e.key;if(['ArrowUp','ArrowRight','ArrowDown','ArrowLeft','w','a','s','d','W','A','S','D'].includes(k))e.preventDefault();
+if(k==='ArrowUp'||k==='w'||k==='W')attemptMove('up');if(k==='ArrowRight'||k==='d'||k==='D')attemptMove('right');if(k==='ArrowDown'||k==='s'||k==='S')attemptMove('down');if(k==='ArrowLeft'||k==='a'||k==='A')attemptMove('left');});
+
+dpadButtons.forEach(btn=>btn.addEventListener('click',()=>attemptMove(btn.dataset.dir)));
+restartBtn.addEventListener('click',()=>{generateMaze();});
+soundToggle.addEventListener('click',()=>{soundsEnabled=!soundsEnabled;localStorage.setItem('mazeSound',soundsEnabled?'on':'off');updateSoundButton();});
+function updateSoundButton(){soundToggle.textContent=soundsEnabled?'🔈 Sound On':'🔇 Sound Off';}
+
+window.addEventListener('resize',()=>{resizeCanvas();});
+resizeCanvas();requestAnimationFrame(draw);
+})();
+</script>
+</body>
+</html>
